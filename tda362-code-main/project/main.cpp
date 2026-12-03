@@ -22,7 +22,7 @@ using namespace glm;
 #include "hdr.h"
 #include "fbo.h"
 
-
+#include "heightfield.h"
 
 
 using std::min;
@@ -48,6 +48,9 @@ bool g_isMouseDragging = false;
 GLuint shaderProgram;       // Shader for rendering the final image
 GLuint simpleShaderProgram; // Shader used to draw the shadow map
 GLuint backgroundProgram;
+
+GLuint heightfieldProgram; 
+HeightField terrain; 
 
 ///////////////////////////////////////////////////////////////////////////////
 // Environment
@@ -111,6 +114,12 @@ void loadShaders(bool is_reload)
 	{
 		shaderProgram = shader;
 	}
+
+	shader = labhelper::loadShaderProgram("../project/heightfield.vert", "../project/heightfield.frag", is_reload);
+	if(shader != 0)
+	{
+		heightfieldProgram = shader;
+	}
 }
 
 
@@ -149,7 +158,7 @@ void initialize()
 	irradianceMap = labhelper::loadHdrTexture("../scenes/envmaps/" + envmap_base_name + "_irradiance.hdr");
 	reflectionMap = labhelper::loadHdrMipmapTexture(filenames);
 
-
+    terrain.generateMesh(64);
 
 	glEnable(GL_DEPTH_TEST); // enable Z-buffering
 	glEnable(GL_CULL_FACE);  // enables backface culling
@@ -258,6 +267,8 @@ void display(void)
 	mat4 lightViewMatrix = lookAt(lightPosition, vec3(0.0f), worldUp);
 	mat4 lightProjMatrix = perspective(radians(45.0f), 1.0f, 25.0f, 100.0f);
 
+	mat4 modelMatrix = translate(vec3(0.f, -10.f, 0.f)) * scale(vec3(300.f));
+
 	///////////////////////////////////////////////////////////////////////////
 	// Bind the environment map(s) to unused texture units
 	///////////////////////////////////////////////////////////////////////////
@@ -281,7 +292,12 @@ void display(void)
 
 	drawBackground(viewMatrix, projMatrix);
 	drawScene(shaderProgram, viewMatrix, projMatrix, lightViewMatrix, lightProjMatrix);
-	debugDrawLight(viewMatrix, projMatrix, vec3(lightPosition));
+	glUseProgram(heightfieldProgram);
+	labhelper::setUniformSlow(heightfieldProgram, "modelViewProjectionMatrix",
+	                          projMatrix * viewMatrix * modelMatrix);
+	glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
+	terrain.submitTriangles();
+	glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);	debugDrawLight(viewMatrix, projMatrix, vec3(lightPosition));
 
 
 
