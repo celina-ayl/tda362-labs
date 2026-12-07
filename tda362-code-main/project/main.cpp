@@ -158,7 +158,7 @@ void initialize()
 	irradianceMap = labhelper::loadHdrTexture("../scenes/envmaps/" + envmap_base_name + "_irradiance.hdr");
 	reflectionMap = labhelper::loadHdrMipmapTexture(filenames);
 
-    terrain.generateMesh(64);
+    terrain.generateMesh(1024);
 	terrain.loadHeightField("../scenes/nlsFinland/L3123F.png");
     terrain.loadDiffuseTexture("../scenes/nlsFinland/L3123F_downscaled.jpg");
 
@@ -294,20 +294,26 @@ void display(void)
 
 	drawBackground(viewMatrix, projMatrix);
 	drawScene(shaderProgram, viewMatrix, projMatrix, lightViewMatrix, lightProjMatrix);
+
+	// hight field
 	glUseProgram(heightfieldProgram);
 	labhelper::setUniformSlow(heightfieldProgram, "modelViewProjectionMatrix",
 	                          projMatrix * viewMatrix * modelMatrix);
-	//glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
+	glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
 	// Bind the height texture to unit 1 and tell the shader which unit to read
 	glActiveTexture(GL_TEXTURE1);
-	glBindTexture(GL_TEXTURE_2D, terrain.m_texid_hf); // see the note below
+	glBindTexture(GL_TEXTURE_2D, terrain.m_texid_hf); 
 	labhelper :: setUniformSlow(heightfieldProgram, "heightMap", 1);
-	labhelper :: setUniformSlow(heightfieldProgram, "heightScale", 1.0f); // tune by eye
+	labhelper :: setUniformSlow(heightfieldProgram, "heightScale", 0.6f); // tune by eye
+
+	glActiveTexture(GL_TEXTURE2);                          // unit 2 is free (units 6-8 are the environment maps)
+    glBindTexture(GL_TEXTURE_2D, terrain.m_texid_diffuse); // put the photo in that unit
+    labhelper::setUniformSlow(heightfieldProgram, "diffuseTex", 2);  // sampler reads from unit 2
+	
 	glActiveTexture(GL_TEXTURE0);
 
-	// restore the default unit
 	terrain.submitTriangles();
-	//glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);	
+	glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);	
 	debugDrawLight(viewMatrix, projMatrix, vec3(lightPosition));
 
 
