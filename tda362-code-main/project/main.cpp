@@ -134,7 +134,7 @@ void initialize()
 	///////////////////////////////////////////////////////////////////////
 	//		Load Shaders
 	///////////////////////////////////////////////////////////////////////
-	loadShaders(false);
+	loadShaders(true);
 
 	///////////////////////////////////////////////////////////////////////
 	// Load models and set up model matrices
@@ -295,9 +295,10 @@ void display(void)
 	glUseProgram(heightfieldProgram);
 	labhelper::setUniformSlow(heightfieldProgram, "modelViewProjectionMatrix",
 	                          projMatrix * viewMatrix * modelMatrix);
-	glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
+	//glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
 	terrain.submitTriangles();
-	glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);	debugDrawLight(viewMatrix, projMatrix, vec3(lightPosition));
+	//glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);	
+	debugDrawLight(viewMatrix, projMatrix, vec3(lightPosition));
 
 
 
