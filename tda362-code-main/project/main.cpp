@@ -160,8 +160,8 @@ void loadShaders(bool is_reload)
 		heightfieldProgram = shader;
 	}
 
-	shader = labhelper::loadShaderProgram("../project/heightfieldShadow.vert",
-	                                      "../project/simple.frag", is_reload);
+	shader = labhelper::loadShaderProgram("../project/heightfield.vert", "../project/simple.frag",
+	                                      is_reload);
 	if(shader != 0)
 	{
 		heightfieldShadowProgram = shader;
