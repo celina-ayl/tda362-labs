@@ -159,6 +159,8 @@ void initialize()
 	reflectionMap = labhelper::loadHdrMipmapTexture(filenames);
 
     terrain.generateMesh(64);
+	terrain.loadHeightField("../scenes/nlsFinland/L3123F.png");
+    terrain.loadDiffuseTexture("../scenes/nlsFinland/L3123F_downscaled.jpg");
 
 	glEnable(GL_DEPTH_TEST); // enable Z-buffering
 	glEnable(GL_CULL_FACE);  // enables backface culling
@@ -296,6 +298,14 @@ void display(void)
 	labhelper::setUniformSlow(heightfieldProgram, "modelViewProjectionMatrix",
 	                          projMatrix * viewMatrix * modelMatrix);
 	//glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
+	// Bind the height texture to unit 1 and tell the shader which unit to read
+	glActiveTexture(GL_TEXTURE1);
+	glBindTexture(GL_TEXTURE_2D, terrain.m_texid_hf); // see the note below
+	labhelper :: setUniformSlow(heightfieldProgram, "heightMap", 1);
+	labhelper :: setUniformSlow(heightfieldProgram, "heightScale", 1.0f); // tune by eye
+	glActiveTexture(GL_TEXTURE0);
+
+	// restore the default unit
 	terrain.submitTriangles();
 	//glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);	
 	debugDrawLight(viewMatrix, projMatrix, vec3(lightPosition));
