@@ -12,6 +12,7 @@ layout(location = 2) in vec2 texCoordIn;	// uv, attribute 2 in generateMesh
 uniform mat4 normalMatrix;
 uniform mat4 modelViewMatrix;
 uniform mat4 modelViewProjectionMatrix; 	// projection * view * model, set in drawScene
+uniform mat4 lightMatrix;
 
 uniform sampler2D heightMap;	// the height texture (texture unit set from C++)
 uniform float heightScale;		// how tall the terrain is, in world units
@@ -24,21 +25,29 @@ uniform float heightScale;		// how tall the terrain is, in world units
 out vec2 texCoord;	// passed on to the fragment shader
 out vec3 viewSpacePosition;
 out vec3 viewSpaceNormal;
+out vec4 shadowMapCoord;
 
 void main()
 {
-	
-	// .r holds the height, because the texture has one channel (GL_R32F)
-	float h = texture(heightMap, texCoordIn).r;
-
-	// Lift the vertex. The model matrix scales y by 1, so heightScale is in world units.
-	vec3 displaced = position + vec3(0.0, h * heightScale, 0.0);
-
 	texCoord = texCoordIn;
 
-	// the fragment shader needs it for the photo
-	gl_Position = modelViewProjectionMatrix * vec4(displaced, 1.0);
-	
+	vec2 texel = 1.0 / vec2(textureSize(heightMap, 0));
+	float h = textureLod(heightMap, texCoordIn, 0.0).r * heightScale;
+	float hL = textureLod(heightMap, texCoordIn - vec2(texel.x, 0.0), 0.0).r * heightScale;
+	float hR = textureLod(heightMap, texCoordIn + vec2(texel.x, 0.0), 0.0).r * heightScale;
+	float hD = textureLod(heightMap, texCoordIn - vec2(0.0, texel.y), 0.0).r * heightScale;
+	float hU = textureLod(heightMap, texCoordIn + vec2(0.0, texel.y), 0.0).r * heightScale;
+
+	vec3 objectNormal = normalize(vec3(
+		-(hR - hL) / (4.0 * texel.x),
+		1.0,
+		-(hU - hD) / (4.0 * texel.y)));
+	vec3 displacedPosition = position + vec3(0.0, h, 0.0);
+
+	viewSpaceNormal = (normalMatrix * vec4(objectNormal, 0.0)).xyz;
+	viewSpacePosition = (modelViewMatrix * vec4(displacedPosition, 1.0)).xyz;
+	shadowMapCoord = lightMatrix * vec4(viewSpacePosition, 1.0);
+	gl_Position = modelViewProjectionMatrix * vec4(displacedPosition, 1.0);
 }
 
 

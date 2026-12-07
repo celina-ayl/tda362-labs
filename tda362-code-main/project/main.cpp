@@ -9,13 +9,16 @@ extern "C" _declspec(dllexport) unsigned int NvOptimusEnablement = 0x00000001;
 #include <cstdlib>
 #include <algorithm>
 #include <chrono>
+#include <iostream>
 
 #include <labhelper.h>
 #include <imgui.h>
 #include <imgui_impl_sdl_gl3.h>
 
 #include <glm/glm.hpp>
+#include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtx/transform.hpp>
+#include <stb_image.h>
 using namespace glm;
 
 #include <Model.h>
@@ -46,11 +49,14 @@ bool g_isMouseDragging = false;
 // Shader programs
 ///////////////////////////////////////////////////////////////////////////////
 GLuint shaderProgram;       // Shader for rendering the final image
-GLuint simpleShaderProgram; // Shader used to draw the shadow map
+GLuint simpleShaderProgram;
 GLuint backgroundProgram;
 
 GLuint heightfieldProgram; 
+GLuint heightfieldShadowProgram;
 HeightField terrain; 
+FboInfo shadowMapFB;
+const int shadowMapResolution = 2048;
 
 ///////////////////////////////////////////////////////////////////////////////
 // Environment
@@ -58,17 +64,9 @@ HeightField terrain;
 float environment_multiplier = 1.5f;
 GLuint environmentMap, irradianceMap, reflectionMap;
 const std::string envmap_base_name = "001";
-
-///////////////////////////////////////////////////////////////////////////////
-// Light source
-///////////////////////////////////////////////////////////////////////////////
-vec3 lightPosition;
-vec3 point_light_color = vec3(1.f, 1.f, 1.f);
-
-float point_light_intensity_multiplier = 10000.0f;
-
-
-
+vec3 sunDirection;
+vec3 sunRadiance;
+vec3 lightMarkerPosition;
 
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -91,6 +89,47 @@ mat4 landingPadModelMatrix;
 mat4 fighterModelMatrix;
 
 float shipSpeed = 50;
+
+void findSunInEnvironment(const std::string& path, vec3& direction, vec3& radiance)
+{
+	int width, height, components;
+	stbi_set_flip_vertically_on_load(true);
+	float* image = stbi_loadf(path.c_str(), &width, &height, &components, 3);
+	if(image == nullptr)
+	{
+		std::cerr << "Failed to load environment map for sun direction: " << path << '\n';
+		std::exit(EXIT_FAILURE);
+	}
+
+	int sunX = 0;
+	int sunY = 0;
+	float brightest = -1.0f;
+	for(int y = 0; y < height; ++y)
+	{
+		for(int x = 0; x < width; ++x)
+		{
+			const int index = 3 * (y * width + x);
+			const float luminance = 0.2126f * image[index] + 0.7152f * image[index + 1]
+			                        + 0.0722f * image[index + 2];
+			if(luminance > brightest)
+			{
+				brightest = luminance;
+				sunX = x;
+				sunY = y;
+			}
+		}
+	}
+
+	const float u = (sunX + 0.5f) / width;
+	const float v = (sunY + 0.5f) / height;
+	const float phi = 2.0f * 3.14159265359f * u;
+	const float theta = 3.14159265359f * (1.0f - v);
+	direction = normalize(vec3(sin(theta) * cos(phi), cos(theta), sin(theta) * sin(phi)));
+
+	const int sunIndex = 3 * (sunY * width + sunX);
+	radiance = vec3(image[sunIndex], image[sunIndex + 1], image[sunIndex + 2]) * 0.02f;
+	stbi_image_free(image);
+}
 
 
 void loadShaders(bool is_reload)
@@ -115,10 +154,17 @@ void loadShaders(bool is_reload)
 		shaderProgram = shader;
 	}
 
-	shader = labhelper::loadShaderProgram("../project/heightfield.vert", "../project/heightfield.frag", is_reload);
+	shader = labhelper::loadShaderProgram("../project/heightfield.vert", "../project/shading.frag", is_reload);
 	if(shader != 0)
 	{
 		heightfieldProgram = shader;
+	}
+
+	shader = labhelper::loadShaderProgram("../project/heightfieldShadow.vert",
+	                                      "../project/simple.frag", is_reload);
+	if(shader != 0)
+	{
+		heightfieldShadowProgram = shader;
 	}
 }
 
@@ -157,6 +203,17 @@ void initialize()
 	environmentMap = labhelper::loadHdrTexture("../scenes/envmaps/" + envmap_base_name + ".hdr");
 	irradianceMap = labhelper::loadHdrTexture("../scenes/envmaps/" + envmap_base_name + "_irradiance.hdr");
 	reflectionMap = labhelper::loadHdrMipmapTexture(filenames);
+	findSunInEnvironment("../scenes/envmaps/" + envmap_base_name + ".hdr", sunDirection, sunRadiance);
+	shadowMapFB.resize(shadowMapResolution, shadowMapResolution);
+	glBindTexture(GL_TEXTURE_2D, shadowMapFB.depthBuffer);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_BORDER);
+	const float shadowBorder[] = {1.0f, 1.0f, 1.0f, 1.0f};
+	glTexParameterfv(GL_TEXTURE_2D, GL_TEXTURE_BORDER_COLOR, shadowBorder);
 
     terrain.generateMesh(1024);
 	terrain.loadHeightField("../scenes/nlsFinland/L3123F.png");
@@ -169,19 +226,6 @@ void initialize()
 
 }
 
-void debugDrawLight(const glm::mat4& viewMatrix,
-                    const glm::mat4& projectionMatrix,
-                    const glm::vec3& worldSpaceLightPos)
-{
-	mat4 modelMatrix = glm::translate(worldSpaceLightPos);
-	glUseProgram(simpleShaderProgram);
-	labhelper::setUniformSlow(simpleShaderProgram, "modelViewProjectionMatrix",
-	                          projectionMatrix * viewMatrix * modelMatrix);
-	labhelper::setUniformSlow(simpleShaderProgram, "material_color", vec3(1, 1, 1));
-	labhelper::debugDrawSphere();
-}
-
-
 void drawBackground(const mat4& viewMatrix, const mat4& projectionMatrix)
 {
 	glUseProgram(backgroundProgram);
@@ -191,6 +235,15 @@ void drawBackground(const mat4& viewMatrix, const mat4& projectionMatrix)
 	labhelper::drawFullScreenQuad();
 }
 
+void drawMovingLightMarker(const mat4& viewMatrix, const mat4& projectionMatrix)
+{
+	glUseProgram(simpleShaderProgram);
+	labhelper::setUniformSlow(simpleShaderProgram, "modelViewProjectionMatrix",
+	                          projectionMatrix * viewMatrix * translate(lightMarkerPosition));
+	labhelper::setUniformSlow(simpleShaderProgram, "material_color", vec3(1.0f));
+	labhelper::debugDrawSphere();
+}
+
 
 ///////////////////////////////////////////////////////////////////////////////
 /// This function is used to draw the main objects on the scene
@@ -198,25 +251,18 @@ void drawBackground(const mat4& viewMatrix, const mat4& projectionMatrix)
 void drawScene(GLuint currentShaderProgram,
                const mat4& viewMatrix,
                const mat4& projectionMatrix,
-               const mat4& lightViewMatrix,
-               const mat4& lightProjectionMatrix)
+               const mat4& lightMatrix)
 {
 	glUseProgram(currentShaderProgram);
-	// Light source
-	vec4 viewSpaceLightPosition = viewMatrix * vec4(lightPosition, 1.0f);
-	labhelper::setUniformSlow(currentShaderProgram, "point_light_color", point_light_color);
-	labhelper::setUniformSlow(currentShaderProgram, "point_light_intensity_multiplier",
-	                          point_light_intensity_multiplier);
-	labhelper::setUniformSlow(currentShaderProgram, "viewSpaceLightPosition", vec3(viewSpaceLightPosition));
-	labhelper::setUniformSlow(currentShaderProgram, "viewSpaceLightDir",
-	                          normalize(vec3(viewMatrix * vec4(-lightPosition, 0.0f))));
-
-
 	// Environment
 	labhelper::setUniformSlow(currentShaderProgram, "environment_multiplier", environment_multiplier);
-
-	// camera
 	labhelper::setUniformSlow(currentShaderProgram, "viewInverse", inverse(viewMatrix));
+	labhelper::setUniformSlow(currentShaderProgram, "viewSpaceSunDirection",
+	                          normalize(vec3(viewMatrix * vec4(sunDirection, 0.0f))));
+	labhelper::setUniformSlow(currentShaderProgram, "sunRadiance", sunRadiance);
+	labhelper::setUniformSlow(currentShaderProgram, "lightMatrix",
+	                          translate(vec3(0.5f)) * scale(vec3(0.5f)) * lightMatrix
+	                              * inverse(viewMatrix));
 
 	// landing pad
 	labhelper::setUniformSlow(currentShaderProgram, "modelViewProjectionMatrix",
@@ -235,6 +281,41 @@ void drawScene(GLuint currentShaderProgram,
 	                          inverse(transpose(viewMatrix * fighterModelMatrix)));
 
 	labhelper::render(fighterModel);
+}
+
+void drawShadowCasters(const mat4& lightViewProjectionMatrix, const mat4& terrainModelMatrix)
+{
+	glActiveTexture(GL_TEXTURE10);
+	glBindTexture(GL_TEXTURE_2D, 0);
+	glActiveTexture(GL_TEXTURE0);
+	glBindFramebuffer(GL_FRAMEBUFFER, shadowMapFB.framebufferId);
+	glViewport(0, 0, shadowMapFB.width, shadowMapFB.height);
+	glClearColor(1.0f, 1.0f, 1.0f, 1.0f);
+	glClearDepth(1.0);
+	glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+	glEnable(GL_POLYGON_OFFSET_FILL);
+	glPolygonOffset(2.0f, 4.0f);
+
+	glUseProgram(simpleShaderProgram);
+	labhelper::setUniformSlow(simpleShaderProgram, "modelViewProjectionMatrix",
+	                          lightViewProjectionMatrix * landingPadModelMatrix);
+	labhelper::render(landingpadModel);
+	labhelper::setUniformSlow(simpleShaderProgram, "modelViewProjectionMatrix",
+	                          lightViewProjectionMatrix * fighterModelMatrix);
+	labhelper::render(fighterModel);
+
+	glUseProgram(heightfieldShadowProgram);
+	labhelper::setUniformSlow(heightfieldShadowProgram, "modelViewProjectionMatrix",
+	                          lightViewProjectionMatrix * terrainModelMatrix);
+	labhelper::setUniformSlow(heightfieldShadowProgram, "heightScale", 0.2f);
+	glActiveTexture(GL_TEXTURE1);
+	glBindTexture(GL_TEXTURE_2D, terrain.m_texid_hf);
+	labhelper::setUniformSlow(heightfieldShadowProgram, "heightMap", 1);
+	glActiveTexture(GL_TEXTURE0);
+	terrain.submitTriangles();
+
+	glDisable(GL_POLYGON_OFFSET_FILL);
+	glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
 
 
@@ -264,12 +345,12 @@ void display(void)
 	mat4 projMatrix = perspective(radians(45.0f), float(windowWidth) / float(windowHeight), 5.0f, 2000.0f);
 	mat4 viewMatrix = lookAt(cameraPosition, cameraPosition + cameraDirection, worldUp);
 
-	vec4 lightStartPosition = vec4(40.0f, 40.0f, 0.0f, 1.0f);
-	lightPosition = vec3(rotate(currentTime, worldUp) * lightStartPosition);
-	mat4 lightViewMatrix = lookAt(lightPosition, vec3(0.0f), worldUp);
-	mat4 lightProjMatrix = perspective(radians(45.0f), 1.0f, 25.0f, 100.0f);
-
 	mat4 modelMatrix = translate(vec3(0.f, -10.f, 0.f)) * scale(vec3(300.f));
+	lightMarkerPosition = vec3(rotate(currentTime, worldUp) * vec4(40.0f, 40.0f, 0.0f, 1.0f));
+	vec3 sunUp = abs(dot(sunDirection, worldUp)) > 0.99f ? vec3(0.0f, 0.0f, 1.0f) : worldUp;
+	mat4 lightViewMatrix = lookAt(sunDirection * 1000.0f, vec3(0.0f), sunUp);
+	mat4 lightProjectionMatrix = ortho(-450.0f, 450.0f, -450.0f, 450.0f, 1.0f, 2000.0f);
+	mat4 lightViewProjectionMatrix = lightProjectionMatrix * lightViewMatrix;
 
 	///////////////////////////////////////////////////////////////////////////
 	// Bind the environment map(s) to unused texture units
@@ -282,6 +363,10 @@ void display(void)
 	glBindTexture(GL_TEXTURE_2D, reflectionMap);
 	glActiveTexture(GL_TEXTURE0);
 
+	drawShadowCasters(lightViewProjectionMatrix, modelMatrix);
+	glActiveTexture(GL_TEXTURE10);
+	glBindTexture(GL_TEXTURE_2D, shadowMapFB.depthBuffer);
+	glActiveTexture(GL_TEXTURE0);
 
 
 	///////////////////////////////////////////////////////////////////////////
@@ -293,29 +378,45 @@ void display(void)
 	glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
 	drawBackground(viewMatrix, projMatrix);
-	drawScene(shaderProgram, viewMatrix, projMatrix, lightViewMatrix, lightProjMatrix);
+	drawScene(shaderProgram, viewMatrix, projMatrix, lightViewProjectionMatrix);
 
 	// hight field
 	glUseProgram(heightfieldProgram);
 	labhelper::setUniformSlow(heightfieldProgram, "modelViewProjectionMatrix",
 	                          projMatrix * viewMatrix * modelMatrix);
-	glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
+	labhelper::setUniformSlow(heightfieldProgram, "modelViewMatrix", viewMatrix * modelMatrix);
+	labhelper::setUniformSlow(heightfieldProgram, "normalMatrix",
+	                          inverse(transpose(viewMatrix * modelMatrix)));
+	labhelper::setUniformSlow(heightfieldProgram, "viewInverse", inverse(viewMatrix));
+	labhelper::setUniformSlow(heightfieldProgram, "viewSpaceSunDirection",
+	                          normalize(vec3(viewMatrix * vec4(sunDirection, 0.0f))));
+	labhelper::setUniformSlow(heightfieldProgram, "sunRadiance", sunRadiance);
+	labhelper::setUniformSlow(heightfieldProgram, "lightMatrix",
+	                          translate(vec3(0.5f)) * scale(vec3(0.5f)) * lightViewProjectionMatrix
+	                              * inverse(viewMatrix));
+	labhelper::setUniformSlow(heightfieldProgram, "shadowMapTex", 10);
+	labhelper::setUniformSlow(heightfieldProgram, "environment_multiplier", environment_multiplier);
+	labhelper::setUniformSlow(heightfieldProgram, "material_color", vec3(1.0f));
+	labhelper::setUniformSlow(heightfieldProgram, "material_metalness", 0.0f);
+	labhelper::setUniformSlow(heightfieldProgram, "material_fresnel", 0.04f);
+	labhelper::setUniformSlow(heightfieldProgram, "material_shininess", 32.0f);
+	labhelper::setUniformSlow(heightfieldProgram, "has_color_texture", 1);
+	labhelper::setUniformSlow(heightfieldProgram, "has_emission_texture", 0);
+
 	// Bind the height texture to unit 1 and tell the shader which unit to read
 	glActiveTexture(GL_TEXTURE1);
 	glBindTexture(GL_TEXTURE_2D, terrain.m_texid_hf); 
-	labhelper :: setUniformSlow(heightfieldProgram, "heightMap", 1);
-	labhelper :: setUniformSlow(heightfieldProgram, "heightScale", 0.6f); // tune by eye
+	labhelper::setUniformSlow(heightfieldProgram, "heightMap", 1);
+	labhelper::setUniformSlow(heightfieldProgram, "heightScale", 0.2f);
 
-	glActiveTexture(GL_TEXTURE2);                          // unit 2 is free (units 6-8 are the environment maps)
-    glBindTexture(GL_TEXTURE_2D, terrain.m_texid_diffuse); // put the photo in that unit
-    labhelper::setUniformSlow(heightfieldProgram, "diffuseTex", 2);  // sampler reads from unit 2
+	glActiveTexture(GL_TEXTURE2);
+	glBindTexture(GL_TEXTURE_2D, terrain.m_texid_diffuse);
+	labhelper::setUniformSlow(heightfieldProgram, "colorMap", 2);
 	
 	glActiveTexture(GL_TEXTURE0);
 
 	terrain.submitTriangles();
-	glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);	
-	debugDrawLight(viewMatrix, projMatrix, vec3(lightPosition));
-
+	drawMovingLightMarker(viewMatrix, projMatrix);
 
 
 }
