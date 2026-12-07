@@ -299,21 +299,21 @@ void display(void)
 	glUseProgram(heightfieldProgram);
 	labhelper::setUniformSlow(heightfieldProgram, "modelViewProjectionMatrix",
 	                          projMatrix * viewMatrix * modelMatrix);
-	glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
+	//glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
 	// Bind the height texture to unit 1 and tell the shader which unit to read
 	glActiveTexture(GL_TEXTURE1);
 	glBindTexture(GL_TEXTURE_2D, terrain.m_texid_hf); 
 	labhelper :: setUniformSlow(heightfieldProgram, "heightMap", 1);
-	labhelper :: setUniformSlow(heightfieldProgram, "heightScale", 0.6f); // tune by eye
+	labhelper :: setUniformSlow(heightfieldProgram, "heightScale", 0.1f); // tune by eye
 
 	glActiveTexture(GL_TEXTURE2);                          // unit 2 is free (units 6-8 are the environment maps)
     glBindTexture(GL_TEXTURE_2D, terrain.m_texid_diffuse); // put the photo in that unit
     labhelper::setUniformSlow(heightfieldProgram, "diffuseTex", 2);  // sampler reads from unit 2
-	
+
 	glActiveTexture(GL_TEXTURE0);
 
 	terrain.submitTriangles();
-	glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);	
+	//glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);	
 	debugDrawLight(viewMatrix, projMatrix, vec3(lightPosition));
 
 
