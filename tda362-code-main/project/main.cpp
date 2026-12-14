@@ -56,7 +56,7 @@ GLuint heightfieldProgram;
 GLuint heightfieldShadowProgram;
 HeightField terrain; 
 FboInfo shadowMapFB;
-const int shadowMapResolution = 2048;
+const int shadowMapResolution = 4048;
 
 ///////////////////////////////////////////////////////////////////////////////
 // Environment
@@ -165,7 +165,7 @@ void loadShaders(bool is_reload)
 	if(shader != 0)
 	{
 		heightfieldShadowProgram = shader;
-	}
+	} 
 }
 
 
@@ -206,14 +206,14 @@ void initialize()
 	findSunInEnvironment("../scenes/envmaps/" + envmap_base_name + ".hdr", sunDirection, sunRadiance);
 	shadowMapFB.resize(shadowMapResolution, shadowMapResolution);
 	glBindTexture(GL_TEXTURE_2D, shadowMapFB.depthBuffer);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR); 
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_BORDER);
-	const float shadowBorder[] = {1.0f, 1.0f, 1.0f, 1.0f};
-	glTexParameterfv(GL_TEXTURE_2D, GL_TEXTURE_BORDER_COLOR, shadowBorder);
+    const float shadowBorder[] = {1.0f, 1.0f, 1.0f, 1.0f};
+	glTexParameterfv(GL_TEXTURE_2D, GL_TEXTURE_BORDER_COLOR, shadowBorder);  
 
     terrain.generateMesh(1024);
 	terrain.loadHeightField("../scenes/nlsFinland/L3123F.png");
@@ -224,6 +224,18 @@ void initialize()
 
 
 
+}
+
+void debugDrawLight(const glm::mat4& viewMatrix,
+                    const glm::mat4& projectionMatrix,
+                    const glm::vec3& worldSpaceLightPos)
+{
+	mat4 modelMatrix = glm::translate(worldSpaceLightPos);
+	glUseProgram(simpleShaderProgram);
+	labhelper::setUniformSlow(simpleShaderProgram, "modelViewProjectionMatrix",
+	                          projectionMatrix * viewMatrix * modelMatrix);
+	labhelper::setUniformSlow(simpleShaderProgram, "material_color", vec3(1, 1, 1));
+	labhelper::debugDrawSphere();
 }
 
 void drawBackground(const mat4& viewMatrix, const mat4& projectionMatrix)
@@ -411,7 +423,7 @@ void display(void)
 
 	glActiveTexture(GL_TEXTURE2);
 	glBindTexture(GL_TEXTURE_2D, terrain.m_texid_diffuse);
-	labhelper::setUniformSlow(heightfieldProgram, "colorMap", 2);
+	labhelper::setUniformSlow(heightfieldProgram, "diffuseTex", 2);
 	
 	glActiveTexture(GL_TEXTURE0);
 

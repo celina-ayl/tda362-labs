@@ -13,7 +13,7 @@ uniform float material_shininess = 0;
 uniform vec3 material_emission = vec3(0);
 
 uniform int has_color_texture = 0;
-layout(binding = 0) uniform sampler2D colorMap;
+layout(binding = 0) uniform sampler2D diffuseTex;
 uniform int has_emission_texture = 0;
 layout(binding = 5) uniform sampler2D emissiveMap;
 
@@ -83,7 +83,10 @@ vec3 calculateDirectIllumiunation(vec3 wo, vec3 n, vec3 base_color)
 	return visibility * (material_metalness * metal + (1.0 - material_metalness) * dielectric);
 }
 
-vec3 calculateIndirectIllumination(vec3 wo, vec3 n, vec3 base_color)
+vec3 calculateIndirectIllumination(vec3 wo, vec3 n, vec3 base_color) 
+
+//computes the light a surface receives from the whole sky (the environment map)
+
 {
 	vec3 worldNormal = normalize(vec3(viewInverse * vec4(n, 0.0)));
 	float theta = acos(clamp(worldNormal.y, -1.0, 1.0));
@@ -124,7 +127,7 @@ void main()
 	vec3 base_color = material_color;
 	if(has_color_texture == 1)
 	{
-		base_color = base_color * texture(colorMap, texCoord).rgb;
+		base_color = base_color * texture(diffuseTex, texCoord).rgb;
 	}
 
 	// Direct illumination
