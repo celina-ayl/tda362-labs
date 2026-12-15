@@ -44,6 +44,14 @@ in vec4 shadowMapCoord;
 uniform mat4 viewInverse;
 uniform vec3 viewSpaceSunDirection;
 uniform vec3 sunRadiance;
+uniform vec3 point_light_color = vec3(1.0);
+uniform float point_light_intensity_multiplier = 5000.0;
+uniform vec3 viewSpaceLightPosition;
+uniform vec3 viewSpaceLightDir;
+uniform int useSpotLight;
+uniform int useSoftFalloff;
+uniform float spotInnerAngle;
+uniform float spotOuterAngle;
 layout(binding = 10) uniform sampler2DShadow shadowMapTex;
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -77,6 +85,46 @@ vec3 calculateDirectIllumiunation(vec3 wo, vec3 n, vec3 base_color)
 
 	vec3 dielectric = brdf * (nDotWi * Li) + (1.0 - F) * diffuse;
 	vec3 metal = brdf * base_color * (nDotWi * Li);
+	return material_metalness * metal + (1.0 - material_metalness) * dielectric;
+}
+
+vec3 calculateMovingPointIllumination(vec3 wo, vec3 n, vec3 base_color)
+{
+	vec3 toLight = viewSpaceLightPosition - viewSpacePosition;
+	float distanceToLight = length(toLight);
+	vec3 wi = normalize(toLight);
+	float nDotWi = dot(n, wi);
+	if(nDotWi <= 0.0)
+		return vec3(0.0);
+
+	float spotAttenuation = 1.0;
+	if(useSpotLight == 1)
+	{
+		float cosAngle = dot(wi, -normalize(viewSpaceLightDir));
+		spotAttenuation = useSoftFalloff == 1 ? smoothstep(spotOuterAngle, spotInnerAngle, cosAngle)
+		                                      : step(spotOuterAngle, cosAngle);
+	}
+
+	vec3 Li = point_light_intensity_multiplier * point_light_color
+	          / max(distanceToLight * distanceToLight, 1.0);
+	Li *= spotAttenuation;
+	vec3 diffuse = base_color * (1.0 / PI) * nDotWi * Li;
+	vec3 wh = normalize(wi + wo);
+	float nDotWh = max(0.0001, dot(n, wh));
+	float nDotWo = max(0.0001, dot(n, wo));
+	float woDotWh = max(0.0001, dot(wo, wh));
+	float whDotWi = max(0.0001, dot(wh, wi));
+	float D = ((material_shininess + 2.0) / (2.0 * PI)) *
+	          pow(nDotWh, material_shininess);
+	float F = material_fresnel + (1.0 - material_fresnel) *
+	          pow(1.0 - whDotWi, 5.0);
+	float G = min(1.0, min(2.0 * nDotWh * nDotWo / woDotWh,
+	                       2.0 * nDotWh * nDotWi / woDotWh));
+	float brdf = F * D * G / (4.0 * nDotWo * nDotWi);
+
+	vec3 dielectric = brdf * (nDotWi * Li) + (1.0 - F) * diffuse;
+	vec3 metal = brdf * base_color * (nDotWi * Li);
+
 	vec4 shadowCoord = shadowMapCoord;
 	shadowCoord.z -= 0.001 * shadowCoord.w;
 	float visibility = textureProj(shadowMapTex, shadowCoord);
@@ -131,7 +179,8 @@ void main()
 	}
 
 	// Direct illumination
-	vec3 direct_illumination_term = visibility * calculateDirectIllumiunation(wo, n, base_color);
+	vec3 direct_illumination_term = calculateDirectIllumiunation(wo, n, base_color);
+	direct_illumination_term += calculateMovingPointIllumination(wo, n, base_color);
 
 	// Indirect illumination
 	vec3 indirect_illumination_term = calculateIndirectIllumination(wo, n, base_color);

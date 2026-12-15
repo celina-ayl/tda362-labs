@@ -38,12 +38,13 @@ SDL_Window* g_window = nullptr;
 float currentTime = 0.0f;
 float previousTime = 0.0f;
 float deltaTime = 0.0f;
-bool showUI = false;
+bool showUI = true;
 int windowWidth, windowHeight;
 
 // Mouse input
 ivec2 g_prevMouseCoords = { -1, -1 };
 bool g_isMouseDragging = false;
+bool g_isMouseRightDragging = false;
 
 ///////////////////////////////////////////////////////////////////////////////
 // Shader programs
@@ -56,7 +57,7 @@ GLuint heightfieldProgram;
 GLuint heightfieldShadowProgram;
 HeightField terrain; 
 FboInfo shadowMapFB;
-const int shadowMapResolution = 4048;
+int shadowMapResolution = 4048;
 
 ///////////////////////////////////////////////////////////////////////////////
 // Environment
@@ -67,6 +68,8 @@ const std::string envmap_base_name = "001";
 vec3 sunDirection;
 vec3 sunRadiance;
 vec3 lightMarkerPosition;
+vec3 point_light_color = vec3(1.0f);
+float point_light_intensity_multiplier = 1200.0f;
 
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -89,6 +92,71 @@ mat4 landingPadModelMatrix;
 mat4 fighterModelMatrix;
 
 float shipSpeed = 50;
+
+///////////////////////////////////////////////////////////////////////////////
+// Light source
+///////////////////////////////////////////////////////////////////////////////
+vec3 lightPosition;
+float lightAzimuth = 0.f;
+float lightZenith = 45.f;
+float lightDistance = 55.f;
+bool animateLight = true;
+//vec3 point_light_color = vec3(1.f, 1.f, 1.f);
+bool useSpotLight = false;
+float innerSpotlightAngle = 17.5f;
+float outerSpotlightAngle = 22.5f;
+//float point_light_intensity_multiplier = 10000.0f;
+
+///////////////////////////////////////////////////////////////////////////////
+// Shadow map
+///////////////////////////////////////////////////////////////////////////////
+enum ClampMode
+{
+	Edge = 1,
+	Border = 2
+};
+
+//FboInfo shadowMapFB;
+//int shadowMapResolution = 128;
+int shadowMapClampMode = ClampMode::Edge;
+bool shadowMapClampBorderShadowed = false;
+bool usePolygonOffset = false;
+bool useSoftFalloff = false;
+bool useHardwarePCF = false;
+float polygonOffset_factor = 6.0f;
+float polygonOffset_units = 15000.0f;
+
+float terrainHeightScale = 0.2f;
+vec3 terrainMaterialColor(1.0f);
+float terrainMetalness = 0.0f;
+float terrainFresnel = 0.04f;
+float terrainShininess = 32.0f;
+
+void configureShadowMapTexture()
+{
+	glBindTexture(GL_TEXTURE_2D, shadowMapFB.depthBuffer);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S,
+	                shadowMapClampMode == ClampMode::Edge ? GL_CLAMP_TO_EDGE : GL_CLAMP_TO_BORDER);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T,
+	                shadowMapClampMode == ClampMode::Edge ? GL_CLAMP_TO_EDGE : GL_CLAMP_TO_BORDER);
+	const float borderDepth = shadowMapClampBorderShadowed ? 0.0f : 1.0f;
+	const float shadowBorder[] = { borderDepth, borderDepth, borderDepth, borderDepth };
+	glTexParameterfv(GL_TEXTURE_2D, GL_TEXTURE_BORDER_COLOR, shadowBorder);
+	const GLint filter = useHardwarePCF ? GL_LINEAR : GL_NEAREST;
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
+}
+
+void replaceShaderProgram(GLuint& program, GLuint replacement)
+{
+	if(replacement == 0)
+		return;
+	if(program != 0)
+		glDeleteProgram(program);
+	program = replacement;
+}
 
 void findSunInEnvironment(const std::string& path, vec3& direction, vec3& radiance)
 {
@@ -134,38 +202,21 @@ void findSunInEnvironment(const std::string& path, vec3& direction, vec3& radian
 
 void loadShaders(bool is_reload)
 {
-	GLuint shader = labhelper::loadShaderProgram("../project/simple.vert", "../project/simple.frag",
-	                                             is_reload);
-	if(shader != 0)
-	{
-		simpleShaderProgram = shader;
-	}
-
-	shader = labhelper::loadShaderProgram("../project/fullscreenQuad.vert", "../project/background.frag",
-	                                      is_reload);
-	if(shader != 0)
-	{
-		backgroundProgram = shader;
-	}
-
-	shader = labhelper::loadShaderProgram("../project/shading.vert", "../project/shading.frag", is_reload);
-	if(shader != 0)
-	{
-		shaderProgram = shader;
-	}
-
-	shader = labhelper::loadShaderProgram("../project/heightfield.vert", "../project/shading.frag", is_reload);
-	if(shader != 0)
-	{
-		heightfieldProgram = shader;
-	}
-
-	shader = labhelper::loadShaderProgram("../project/heightfield.vert", "../project/simple.frag",
-	                                      is_reload);
-	if(shader != 0)
-	{
-		heightfieldShadowProgram = shader;
-	} 
+	replaceShaderProgram(simpleShaderProgram,
+	                     labhelper::loadShaderProgram("../project/simple.vert", "../project/simple.frag",
+	                                                  is_reload));
+	replaceShaderProgram(backgroundProgram,
+	                     labhelper::loadShaderProgram("../project/fullscreenQuad.vert",
+	                                                  "../project/background.frag", is_reload));
+	replaceShaderProgram(shaderProgram,
+	                     labhelper::loadShaderProgram("../project/shading.vert",
+	                                                  "../project/shading.frag", is_reload));
+	replaceShaderProgram(heightfieldProgram,
+	                     labhelper::loadShaderProgram("../project/heightfield.vert",
+	                                                  "../project/shading.frag", is_reload));
+	replaceShaderProgram(heightfieldShadowProgram,
+	                     labhelper::loadShaderProgram("../project/heightfield.vert",
+	                                                  "../project/simple.frag", is_reload));
 }
 
 
@@ -180,7 +231,7 @@ void initialize()
 	///////////////////////////////////////////////////////////////////////
 	//		Load Shaders
 	///////////////////////////////////////////////////////////////////////
-	loadShaders(true);
+	loadShaders(false);
 
 	///////////////////////////////////////////////////////////////////////
 	// Load models and set up model matrices
@@ -205,15 +256,7 @@ void initialize()
 	reflectionMap = labhelper::loadHdrMipmapTexture(filenames);
 	findSunInEnvironment("../scenes/envmaps/" + envmap_base_name + ".hdr", sunDirection, sunRadiance);
 	shadowMapFB.resize(shadowMapResolution, shadowMapResolution);
-	glBindTexture(GL_TEXTURE_2D, shadowMapFB.depthBuffer);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR); 
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_BORDER);
-    const float shadowBorder[] = {1.0f, 1.0f, 1.0f, 1.0f};
-	glTexParameterfv(GL_TEXTURE_2D, GL_TEXTURE_BORDER_COLOR, shadowBorder);  
+	configureShadowMapTexture();
 
     terrain.generateMesh(1024);
 	terrain.loadHeightField("../scenes/nlsFinland/L3123F.png");
@@ -266,6 +309,20 @@ void drawScene(GLuint currentShaderProgram,
                const mat4& lightMatrix)
 {
 	glUseProgram(currentShaderProgram);
+	vec4 viewSpaceLightPosition = viewMatrix * vec4(lightMarkerPosition, 1.0f);
+	labhelper::setUniformSlow(currentShaderProgram, "point_light_color", point_light_color);
+	labhelper::setUniformSlow(currentShaderProgram, "point_light_intensity_multiplier",
+	                          point_light_intensity_multiplier);
+	labhelper::setUniformSlow(currentShaderProgram, "viewSpaceLightPosition",
+	                          vec3(viewSpaceLightPosition));
+	labhelper::setUniformSlow(currentShaderProgram, "viewSpaceLightDir",
+	                          normalize(vec3(viewMatrix * vec4(-lightMarkerPosition, 0.0f))));
+	labhelper::setUniformSlow(currentShaderProgram, "useSpotLight", useSpotLight ? 1 : 0);
+	labhelper::setUniformSlow(currentShaderProgram, "useSoftFalloff", useSoftFalloff ? 1 : 0);
+	labhelper::setUniformSlow(currentShaderProgram, "spotInnerAngle",
+	                          cos(radians(innerSpotlightAngle)));
+	labhelper::setUniformSlow(currentShaderProgram, "spotOuterAngle",
+	                          cos(radians(outerSpotlightAngle)));
 	// Environment
 	labhelper::setUniformSlow(currentShaderProgram, "environment_multiplier", environment_multiplier);
 	labhelper::setUniformSlow(currentShaderProgram, "viewInverse", inverse(viewMatrix));
@@ -305,8 +362,11 @@ void drawShadowCasters(const mat4& lightViewProjectionMatrix, const mat4& terrai
 	glClearColor(1.0f, 1.0f, 1.0f, 1.0f);
 	glClearDepth(1.0);
 	glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-	glEnable(GL_POLYGON_OFFSET_FILL);
-	glPolygonOffset(2.0f, 4.0f);
+	if(usePolygonOffset)
+	{
+		glEnable(GL_POLYGON_OFFSET_FILL);
+		glPolygonOffset(polygonOffset_factor, polygonOffset_units);
+	}
 
 	glUseProgram(simpleShaderProgram);
 	labhelper::setUniformSlow(simpleShaderProgram, "modelViewProjectionMatrix",
@@ -319,14 +379,15 @@ void drawShadowCasters(const mat4& lightViewProjectionMatrix, const mat4& terrai
 	glUseProgram(heightfieldShadowProgram);
 	labhelper::setUniformSlow(heightfieldShadowProgram, "modelViewProjectionMatrix",
 	                          lightViewProjectionMatrix * terrainModelMatrix);
-	labhelper::setUniformSlow(heightfieldShadowProgram, "heightScale", 0.2f);
+	labhelper::setUniformSlow(heightfieldShadowProgram, "heightScale", terrainHeightScale);
 	glActiveTexture(GL_TEXTURE1);
 	glBindTexture(GL_TEXTURE_2D, terrain.m_texid_hf);
 	labhelper::setUniformSlow(heightfieldShadowProgram, "heightMap", 1);
 	glActiveTexture(GL_TEXTURE0);
 	terrain.submitTriangles();
 
-	glDisable(GL_POLYGON_OFFSET_FILL);
+	if(usePolygonOffset)
+		glDisable(GL_POLYGON_OFFSET_FILL);
 	glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
 
@@ -358,10 +419,18 @@ void display(void)
 	mat4 viewMatrix = lookAt(cameraPosition, cameraPosition + cameraDirection, worldUp);
 
 	mat4 modelMatrix = translate(vec3(0.f, -10.f, 0.f)) * scale(vec3(300.f));
-	lightMarkerPosition = vec3(rotate(currentTime, worldUp) * vec4(40.0f, 40.0f, 0.0f, 1.0f));
-	vec3 sunUp = abs(dot(sunDirection, worldUp)) > 0.99f ? vec3(0.0f, 0.0f, 1.0f) : worldUp;
-	mat4 lightViewMatrix = lookAt(sunDirection * 1000.0f, vec3(0.0f), sunUp);
-	mat4 lightProjectionMatrix = ortho(-450.0f, 450.0f, -450.0f, 450.0f, 1.0f, 2000.0f);
+	if(shadowMapFB.width != shadowMapResolution || shadowMapFB.height != shadowMapResolution)
+		shadowMapFB.resize(shadowMapResolution, shadowMapResolution);
+	configureShadowMapTexture();
+	const mat4 lightRotation = rotate(radians(lightAzimuth), worldUp)
+	                           * rotate(radians(lightZenith), vec3(0.0f, 0.0f, 1.0f));
+	lightPosition = vec3(lightRotation * vec4(lightDistance, 0.0f, 0.0f, 1.0f));
+	lightMarkerPosition = lightPosition;
+	mat4 lightViewMatrix = lookAt(lightMarkerPosition, vec3(0.0f),
+	                              abs(dot(normalize(lightMarkerPosition), worldUp)) > 0.99f
+	                                  ? vec3(0.0f, 0.0f, 1.0f)
+	                                  : worldUp);
+	mat4 lightProjectionMatrix = perspective(radians(90.0f), 1.0f, 5.0f, 1000.0f);
 	mat4 lightViewProjectionMatrix = lightProjectionMatrix * lightViewMatrix;
 
 	///////////////////////////////////////////////////////////////////////////
@@ -403,15 +472,29 @@ void display(void)
 	labhelper::setUniformSlow(heightfieldProgram, "viewSpaceSunDirection",
 	                          normalize(vec3(viewMatrix * vec4(sunDirection, 0.0f))));
 	labhelper::setUniformSlow(heightfieldProgram, "sunRadiance", sunRadiance);
+	vec4 viewSpaceMovingLightPosition = viewMatrix * vec4(lightMarkerPosition, 1.0f);
+	labhelper::setUniformSlow(heightfieldProgram, "point_light_color", point_light_color);
+	labhelper::setUniformSlow(heightfieldProgram, "point_light_intensity_multiplier",
+	                          point_light_intensity_multiplier);
+	labhelper::setUniformSlow(heightfieldProgram, "viewSpaceLightPosition",
+	                          vec3(viewSpaceMovingLightPosition));
+	labhelper::setUniformSlow(heightfieldProgram, "viewSpaceLightDir",
+	                          normalize(vec3(viewMatrix * vec4(-lightMarkerPosition, 0.0f))));
+	labhelper::setUniformSlow(heightfieldProgram, "useSpotLight", useSpotLight ? 1 : 0);
+	labhelper::setUniformSlow(heightfieldProgram, "useSoftFalloff", useSoftFalloff ? 1 : 0);
+	labhelper::setUniformSlow(heightfieldProgram, "spotInnerAngle",
+	                          cos(radians(innerSpotlightAngle)));
+	labhelper::setUniformSlow(heightfieldProgram, "spotOuterAngle",
+	                          cos(radians(outerSpotlightAngle)));
 	labhelper::setUniformSlow(heightfieldProgram, "lightMatrix",
 	                          translate(vec3(0.5f)) * scale(vec3(0.5f)) * lightViewProjectionMatrix
 	                              * inverse(viewMatrix));
 	labhelper::setUniformSlow(heightfieldProgram, "shadowMapTex", 10);
 	labhelper::setUniformSlow(heightfieldProgram, "environment_multiplier", environment_multiplier);
-	labhelper::setUniformSlow(heightfieldProgram, "material_color", vec3(1.0f));
-	labhelper::setUniformSlow(heightfieldProgram, "material_metalness", 0.0f);
-	labhelper::setUniformSlow(heightfieldProgram, "material_fresnel", 0.04f);
-	labhelper::setUniformSlow(heightfieldProgram, "material_shininess", 32.0f);
+	labhelper::setUniformSlow(heightfieldProgram, "material_color", terrainMaterialColor);
+	labhelper::setUniformSlow(heightfieldProgram, "material_metalness", terrainMetalness);
+	labhelper::setUniformSlow(heightfieldProgram, "material_fresnel", terrainFresnel);
+	labhelper::setUniformSlow(heightfieldProgram, "material_shininess", terrainShininess);
 	labhelper::setUniformSlow(heightfieldProgram, "has_color_texture", 1);
 	labhelper::setUniformSlow(heightfieldProgram, "has_emission_texture", 0);
 
@@ -419,7 +502,7 @@ void display(void)
 	glActiveTexture(GL_TEXTURE1);
 	glBindTexture(GL_TEXTURE_2D, terrain.m_texid_hf); 
 	labhelper::setUniformSlow(heightfieldProgram, "heightMap", 1);
-	labhelper::setUniformSlow(heightfieldProgram, "heightScale", 0.2f);
+	labhelper::setUniformSlow(heightfieldProgram, "heightScale", terrainHeightScale);
 
 	glActiveTexture(GL_TEXTURE2);
 	glBindTexture(GL_TEXTURE_2D, terrain.m_texid_diffuse);
@@ -461,10 +544,14 @@ bool handleEvents(void)
 		{
 			labhelper::saveScreenshot();
 		}
-		if(event.type == SDL_MOUSEBUTTONDOWN && event.button.button == SDL_BUTTON_LEFT
+		if(event.type == SDL_MOUSEBUTTONDOWN
+		   && (event.button.button == SDL_BUTTON_LEFT || event.button.button == SDL_BUTTON_RIGHT)
 		   && (!showUI || !io.WantCaptureMouse))
 		{
-			g_isMouseDragging = true;
+			if(event.button.button == SDL_BUTTON_LEFT)
+				g_isMouseDragging = true;
+			else
+				g_isMouseRightDragging = true;
 			int x;
 			int y;
 			SDL_GetMouseState(&x, &y);
@@ -476,63 +563,60 @@ bool handleEvents(void)
 		{
 			g_isMouseDragging = false;
 		}
+		if(!(SDL_GetMouseState(NULL, NULL) & SDL_BUTTON(SDL_BUTTON_RIGHT)))
+			g_isMouseRightDragging = false;
 
-		if(event.type == SDL_MOUSEMOTION && g_isMouseDragging && !io.WantCaptureMouse)
+		if(event.type == SDL_MOUSEMOTION && !io.WantCaptureMouse)
 		{
 			// More info at https://wiki.libsdl.org/SDL_MouseMotionEvent
 			int delta_x = event.motion.x - g_prevMouseCoords.x;
 			int delta_y = event.motion.y - g_prevMouseCoords.y;
-			float rotationSpeed = 0.4f;
-			mat4 yaw = rotate(rotationSpeed * deltaTime * -delta_x, worldUp);
-			mat4 pitch = rotate(rotationSpeed * deltaTime * -delta_y,
-			                    normalize(cross(cameraDirection, worldUp)));
-			cameraDirection = vec3(pitch * yaw * vec4(cameraDirection, 0.0f));
+			if(g_isMouseDragging)
+			{
+				float rotationSpeed = 0.4f;
+				mat4 yaw = rotate(rotationSpeed * deltaTime * -delta_x, worldUp);
+				mat4 pitch = rotate(rotationSpeed * deltaTime * -delta_y,
+				                    normalize(cross(cameraDirection, worldUp)));
+				cameraDirection = vec3(pitch * yaw * vec4(cameraDirection, 0.0f));
+			}
+			else if(g_isMouseRightDragging)
+			{
+				lightAzimuth = fmod(lightAzimuth + delta_x * 0.01f + 360.0f, 360.0f);
+			}
 			g_prevMouseCoords.x = event.motion.x;
 			g_prevMouseCoords.y = event.motion.y;
 		}
 	}
 
-	// check keyboard state (which keys are still pressed)
-	const uint8_t* state = SDL_GetKeyboardState(nullptr);
+	if(!io.WantCaptureKeyboard)
+	{
+		// check keyboard state (which keys are still pressed)
+		const uint8_t* state = SDL_GetKeyboardState(nullptr);
 
-	static bool was_shift_pressed = state[SDL_SCANCODE_LSHIFT];
-	if(was_shift_pressed && !state[SDL_SCANCODE_LSHIFT])
-	{
-		cameraSpeed /= 5;
-	}
-	if(!was_shift_pressed && state[SDL_SCANCODE_LSHIFT])
-	{
-		cameraSpeed *= 5;
-	}
-	was_shift_pressed = state[SDL_SCANCODE_LSHIFT];
+		static bool was_shift_pressed = state[SDL_SCANCODE_LSHIFT];
+		if(was_shift_pressed && !state[SDL_SCANCODE_LSHIFT])
+			cameraSpeed /= 5;
+		if(!was_shift_pressed && state[SDL_SCANCODE_LSHIFT])
+			cameraSpeed *= 5;
+		was_shift_pressed = state[SDL_SCANCODE_LSHIFT];
 
+		vec3 cameraRight = cross(cameraDirection, worldUp);
+		if(state[SDL_SCANCODE_W])
+			cameraPosition += cameraSpeed * deltaTime * cameraDirection;
+		if(state[SDL_SCANCODE_S])
+			cameraPosition -= cameraSpeed * deltaTime * cameraDirection;
+		if(state[SDL_SCANCODE_A])
+			cameraPosition -= cameraSpeed * deltaTime * cameraRight;
+		if(state[SDL_SCANCODE_D])
+			cameraPosition += cameraSpeed * deltaTime * cameraRight;
+		if(state[SDL_SCANCODE_Q])
+			cameraPosition -= cameraSpeed * deltaTime * worldUp;
+		if(state[SDL_SCANCODE_E])
+			cameraPosition += cameraSpeed * deltaTime * worldUp;
+	}
 
-	vec3 cameraRight = cross(cameraDirection, worldUp);
-
-	if(state[SDL_SCANCODE_W])
-	{
-		cameraPosition += cameraSpeed * deltaTime * cameraDirection;
-	}
-	if(state[SDL_SCANCODE_S])
-	{
-		cameraPosition -= cameraSpeed * deltaTime * cameraDirection;
-	}
-	if(state[SDL_SCANCODE_A])
-	{
-		cameraPosition -= cameraSpeed * deltaTime * cameraRight;
-	}
-	if(state[SDL_SCANCODE_D])
-	{
-		cameraPosition += cameraSpeed * deltaTime * cameraRight;
-	}
-	if(state[SDL_SCANCODE_Q])
-	{
-		cameraPosition -= cameraSpeed * deltaTime * worldUp;
-	}
-	if(state[SDL_SCANCODE_E])
-	{
-		cameraPosition += cameraSpeed * deltaTime * worldUp;
-	}
+	if(animateLight)
+		lightAzimuth = fmod(lightAzimuth + deltaTime * 90.0f, 360.0f);
 	return quitEvent;
 }
 
@@ -540,13 +624,57 @@ bool handleEvents(void)
 ///////////////////////////////////////////////////////////////////////////////
 /// This function is to hold the general GUI logic
 ///////////////////////////////////////////////////////////////////////////////
+
 void gui()
 {
-	// ----------------- Set variables --------------------------
-	ImGui::Text("Application average %.3f ms/frame (%.1f FPS)", 1000.0f / ImGui::GetIO().Framerate,
-	            ImGui::GetIO().Framerate);
-	// ----------------------------------------------------------
+	if(!ImGui::Begin("Debug"))
+	{
+		ImGui::End();
+		return;
+	}
+
+	if(ImGui::CollapsingHeader("Lighting", "lighting", true, true))
+	{
+		ImGui::SliderFloat("Environment multiplier", &environment_multiplier, 0.0f, 10.0f);
+		ImGui::SliderFloat("Point light intensity", &point_light_intensity_multiplier, 0.0f, 10000.0f);
+		ImGui::Checkbox("Animate light", &animateLight);
+		ImGui::SliderFloat("Light azimuth", &lightAzimuth, 0.0f, 360.0f);
+		ImGui::SliderFloat("Light zenith", &lightZenith, 0.0f, 90.0f);
+		ImGui::Checkbox("Use spot light", &useSpotLight);
+		ImGui::Checkbox("Use soft falloff", &useSoftFalloff);
+		ImGui::SliderFloat("Inner deg.", &innerSpotlightAngle, 0.0f, 90.0f);
+		ImGui::SliderFloat("Outer deg.", &outerSpotlightAngle, 0.0f, 90.0f);
+		if(innerSpotlightAngle > outerSpotlightAngle)
+			outerSpotlightAngle = innerSpotlightAngle;
+	}
+
+	if(ImGui::CollapsingHeader("Shadow map", "shadow_map", true, true))
+	{
+		ImGui::SliderInt("Resolution", &shadowMapResolution, 32, 4096);
+		ImGui::Checkbox("Use polygon offset", &usePolygonOffset);
+		ImGui::SliderFloat("Factor", &polygonOffset_factor, 0.0f, 10.0f);
+		ImGui::SliderFloat("Units", &polygonOffset_units, 0.0f, 100000.0f);
+		ImGui::RadioButton("Clamp to edge", &shadowMapClampMode, ClampMode::Edge);
+		ImGui::RadioButton("Clamp to border", &shadowMapClampMode, ClampMode::Border);
+		ImGui::Checkbox("Border as shadow", &shadowMapClampBorderShadowed);
+		ImGui::Checkbox("Use hardware PCF", &useHardwarePCF);
+	}
+
+	if(ImGui::CollapsingHeader("Terrain shading", "terrain_shading", true, true))
+	{
+		ImGui::SliderFloat("Height scale", &terrainHeightScale, 0.0f, 2.0f);
+		ImGui::SliderFloat("Metalness", &terrainMetalness, 0.0f, 1.0f);
+		ImGui::SliderFloat("Fresnel", &terrainFresnel, 0.0f, 1.0f);
+		ImGui::SliderFloat("Shininess", &terrainShininess, 1.0f, 256.0f);
+	}
+
+	if(ImGui::Button("Reload Shaders"))
+		loadShaders(true);
+	ImGui::Text("Application average %.3f ms/frame (%.1f FPS)",
+	            1000.0f / ImGui::GetIO().Framerate, ImGui::GetIO().Framerate);
+	ImGui::End();
 }
+
 
 int main(int argc, char* argv[])
 {
