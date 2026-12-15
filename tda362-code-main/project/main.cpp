@@ -44,7 +44,6 @@ int windowWidth, windowHeight;
 // Mouse input
 ivec2 g_prevMouseCoords = { -1, -1 };
 bool g_isMouseDragging = false;
-bool g_isMouseRightDragging = false;
 
 ///////////////////////////////////////////////////////////////////////////////
 // Shader programs
@@ -544,14 +543,10 @@ bool handleEvents(void)
 		{
 			labhelper::saveScreenshot();
 		}
-		if(event.type == SDL_MOUSEBUTTONDOWN
-		   && (event.button.button == SDL_BUTTON_LEFT || event.button.button == SDL_BUTTON_RIGHT)
+		if(event.type == SDL_MOUSEBUTTONDOWN && event.button.button == SDL_BUTTON_LEFT
 		   && (!showUI || !io.WantCaptureMouse))
 		{
-			if(event.button.button == SDL_BUTTON_LEFT)
-				g_isMouseDragging = true;
-			else
-				g_isMouseRightDragging = true;
+			g_isMouseDragging = true;
 			int x;
 			int y;
 			SDL_GetMouseState(&x, &y);
@@ -563,26 +558,17 @@ bool handleEvents(void)
 		{
 			g_isMouseDragging = false;
 		}
-		if(!(SDL_GetMouseState(NULL, NULL) & SDL_BUTTON(SDL_BUTTON_RIGHT)))
-			g_isMouseRightDragging = false;
 
-		if(event.type == SDL_MOUSEMOTION && !io.WantCaptureMouse)
+		if(event.type == SDL_MOUSEMOTION && g_isMouseDragging && !io.WantCaptureMouse)
 		{
 			// More info at https://wiki.libsdl.org/SDL_MouseMotionEvent
 			int delta_x = event.motion.x - g_prevMouseCoords.x;
 			int delta_y = event.motion.y - g_prevMouseCoords.y;
-			if(g_isMouseDragging)
-			{
-				float rotationSpeed = 0.4f;
-				mat4 yaw = rotate(rotationSpeed * deltaTime * -delta_x, worldUp);
-				mat4 pitch = rotate(rotationSpeed * deltaTime * -delta_y,
-				                    normalize(cross(cameraDirection, worldUp)));
-				cameraDirection = vec3(pitch * yaw * vec4(cameraDirection, 0.0f));
-			}
-			else if(g_isMouseRightDragging)
-			{
-				lightAzimuth = fmod(lightAzimuth + delta_x * 0.01f + 360.0f, 360.0f);
-			}
+			float rotationSpeed = 0.4f;
+			mat4 yaw = rotate(rotationSpeed * deltaTime * -delta_x, worldUp);
+			mat4 pitch = rotate(rotationSpeed * deltaTime * -delta_y,
+			                    normalize(cross(cameraDirection, worldUp)));
+			cameraDirection = vec3(pitch * yaw * vec4(cameraDirection, 0.0f));
 			g_prevMouseCoords.x = event.motion.x;
 			g_prevMouseCoords.y = event.motion.y;
 		}
@@ -592,13 +578,6 @@ bool handleEvents(void)
 	{
 		// check keyboard state (which keys are still pressed)
 		const uint8_t* state = SDL_GetKeyboardState(nullptr);
-
-		static bool was_shift_pressed = state[SDL_SCANCODE_LSHIFT];
-		if(was_shift_pressed && !state[SDL_SCANCODE_LSHIFT])
-			cameraSpeed /= 5;
-		if(!was_shift_pressed && state[SDL_SCANCODE_LSHIFT])
-			cameraSpeed *= 5;
-		was_shift_pressed = state[SDL_SCANCODE_LSHIFT];
 
 		vec3 cameraRight = cross(cameraDirection, worldUp);
 		if(state[SDL_SCANCODE_W])
